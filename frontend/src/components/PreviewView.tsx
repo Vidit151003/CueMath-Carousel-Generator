@@ -1,0 +1,185 @@
+import React, { useRef, useState } from 'react';
+import type { Slide, SlideStyle, FormatType } from '../types';
+import SlideCard from './SlideCard';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Share2,
+  Check,
+} from 'lucide-react';
+
+interface PreviewViewProps {
+  slides: Slide[];
+  style: SlideStyle;
+  prompt: string;
+  format: FormatType;
+  onBack: () => void;
+  onEdit: () => void;
+}
+
+const PreviewView: React.FC<PreviewViewProps> = ({
+  slides, style, prompt, format, onBack, onEdit,
+}) => {
+  const [current, setCurrent] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const slideRef = useRef<HTMLDivElement>(null);
+
+  const navigate = (dir: 'prev' | 'next') => {
+    setCurrent((prev) =>
+      dir === 'prev' ? Math.max(0, prev - 1) : Math.min(slides.length - 1, prev + 1)
+    );
+  };
+
+  const handleCopyLink = () => {
+    navigator.clipboard.writeText(window.location.href).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+
+  const handleDownload = () => {
+    // Use html2canvas or just show a toast in this implementation
+    const msg = document.createElement('div');
+    msg.textContent = '📥 Download feature requires canvas export — open DevTools to inspect slides.';
+    msg.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#7c3aed;color:white;padding:12px 20px;border-radius:12px;z-index:9999;font-size:13px;';
+    document.body.appendChild(msg);
+    setTimeout(() => document.body.removeChild(msg), 3500);
+  };
+
+  return (
+    <main className="min-h-screen pt-20 pb-12 flex flex-col items-center relative z-10">
+      {/* Background orbs */}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden">
+        <div className="absolute -top-40 left-1/4 w-80 h-80 bg-violet-600/15 rounded-full blur-[100px]" />
+        <div className="absolute -bottom-40 right-1/4 w-80 h-80 bg-cyan-600/10 rounded-full blur-[100px]" />
+      </div>
+
+      {/* Top bar */}
+      <div className="w-full max-w-3xl flex items-center justify-between px-4 mb-8">
+        <button
+          id="preview-back-btn"
+          onClick={onBack}
+          className="flex items-center gap-2 text-sm text-white/50 hover:text-white transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back to Editor
+        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            id="edit-from-preview-btn"
+            onClick={onEdit}
+            className="px-4 py-2 text-sm rounded-xl glass text-white/60 hover:text-white transition-colors"
+          >
+            Edit Slides
+          </button>
+          <button
+            id="share-btn"
+            onClick={handleCopyLink}
+            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xl glass text-white/60 hover:text-white transition-colors"
+          >
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Share2 className="w-3.5 h-3.5" />}
+            {copied ? 'Copied!' : 'Share'}
+          </button>
+          <button
+            id="download-btn"
+            onClick={handleDownload}
+            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xl bg-gradient-to-r from-violet-600 to-violet-500 text-white font-medium hover:from-violet-500 hover:to-violet-400 transition-all glow-sm"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export
+          </button>
+        </div>
+      </div>
+
+      {/* Headline */}
+      <div className="text-center mb-8 animate-fade-in-up px-4">
+        <h2 className="text-2xl font-bold text-white mb-1">Your Carousel is Ready!</h2>
+        <p className="text-white/40 text-sm">"{prompt}"</p>
+      </div>
+
+      {/* Main big slide + navigation */}
+      <div className="relative flex items-center gap-4 mb-8 px-4">
+        <button
+          id="preview-prev-btn"
+          onClick={() => navigate('prev')}
+          disabled={current === 0}
+          className="w-11 h-11 rounded-xl glass flex items-center justify-center text-white/60 hover:text-white disabled:opacity-20 transition-colors flex-shrink-0"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+
+        <div ref={slideRef} className="w-80 sm:w-96 aspect-square rounded-2xl overflow-hidden animate-scale-in shadow-2xl">
+          <SlideCard
+            slide={slides[current]}
+            style={style}
+            format={format}
+            isActive
+            index={current}
+          />
+        </div>
+
+        <button
+          id="preview-next-btn"
+          onClick={() => navigate('next')}
+          disabled={current === slides.length - 1}
+          className="w-11 h-11 rounded-xl glass flex items-center justify-center text-white/60 hover:text-white disabled:opacity-20 transition-colors flex-shrink-0"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Dots */}
+      <div className="flex gap-2 mb-10">
+        {slides.map((_, i) => (
+          <button
+            key={i}
+            id={`dot-${i}`}
+            onClick={() => setCurrent(i)}
+            className={`rounded-full transition-all duration-300 ${
+              i === current ? 'w-6 h-2 bg-violet-500' : 'w-2 h-2 bg-white/20 hover:bg-white/40'
+            }`}
+          />
+        ))}
+      </div>
+
+      {/* All slides grid */}
+      <div className="w-full max-w-3xl px-4">
+        <h3 className="text-sm font-medium text-white/40 mb-4 uppercase tracking-wider">All Slides</h3>
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
+          {slides.map((slide, i) => (
+            <div
+              key={i}
+              className={`aspect-square rounded-xl overflow-hidden cursor-pointer transition-all duration-200 ${
+                i === current ? 'ring-2 ring-violet-500 ring-offset-2 ring-offset-background scale-105' : 'opacity-60 hover:opacity-90 hover:scale-105'
+              }`}
+              onClick={() => setCurrent(i)}
+            >
+              <SlideCard slide={slide} style={style} format={format} isMiniPreview index={i} />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Script summary */}
+      <div className="w-full max-w-3xl px-4 mt-10">
+        <h3 className="text-sm font-medium text-white/40 mb-4 uppercase tracking-wider">Script Summary</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {slides.map((slide, i) => (
+            <div key={i} className="glass-card rounded-xl p-4 flex gap-3">
+              <span className="text-xs font-mono text-white/30 mt-0.5 w-5 flex-shrink-0">{i + 1}.</span>
+              <div>
+                <p className="text-sm font-semibold text-white mb-0.5">{slide.title}</p>
+                <p className="text-xs text-white/50 leading-relaxed">{slide.content}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </main>
+  );
+};
+
+export default PreviewView;

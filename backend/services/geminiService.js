@@ -1,4 +1,73 @@
 const { GoogleGenAI } = require('@google/genai');
+const { HfInference } = require('@huggingface/inference');
+
+const GEMINI_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+    "gemini-2.5-pro"
+];
+
+// ─── AI Fallback Middleware ──────────────────────────────────────────────────
+const generateHfTextFallback = async (prompt, systemInstruction, isJsonExpected = false) => {
+    if (!process.env.HUGGINGFACE_API_KEY) throw new Error("No HuggingFace API key for fallback");
+    
+    const hf = new HfInference(process.env.HUGGINGFACE_API_KEY);
+    const combinedPrompt = systemInstruction ? `${systemInstruction}\n\nUser Input: ${prompt}` : prompt;
+    
+    const response = await hf.chatCompletion({
+        model: "mistralai/Mixtral-8x7B-Instruct-v0.1",
+        messages: [{ role: "user", content: combinedPrompt }],
+        max_tokens: 1000
+    });
+    
+    let text = response.choices[0].message.content.trim();
+    if (isJsonExpected) {
+        text = text.replace(/```json/gi, "").replace(/```/g, "").trim();
+        return JSON.parse(text);
+    }
+    return text;
+};
+
+const executeWithFallback = async (prompt, systemInstruction, isJsonExpected = false) => {
+    if (!process.env.GEMINI_API_KEY) throw new Error("No GEMINI_API_KEY");
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    
+    // 1. Loop through Gemini Models sequentially
+    for (const modelName of GEMINI_MODELS) {
+        try {
+            console.log(`[AI Fallback System] Attempting generation with ${modelName}...`);
+            const response = await ai.models.generateContent({
+                model: modelName,
+                contents: prompt,
+                config: {
+                    systemInstruction: systemInstruction,
+                    responseMimeType: isJsonExpected ? "application/json" : "text/plain"
+                }
+            });
+            
+            console.log(`[AI Fallback System] ✅ Success with ${modelName}`);
+            const text = response.text.trim();
+            return isJsonExpected ? JSON.parse(text) : text;
+        } catch (error) {
+            console.error(`[AI Fallback System] ❌ Model ${modelName} failed: ${error.message}`);
+            // Wait 300ms before trying the next model
+            await new Promise(res => setTimeout(res, 300));
+        }
+    }
+    
+    // 2. Fallback to Hugging Face
+    try {
+        console.warn(`[AI Fallback System] ⚠️ All Gemini models failed. Falling back to Hugging Face API...`);
+        const hfResult = await generateHfTextFallback(prompt, systemInstruction, isJsonExpected);
+        console.log(`[AI Fallback System] ✅ Success with Hugging Face fallback`);
+        return hfResult;
+    } catch (hfError) {
+        console.error(`[AI Fallback System] ❌ Hugging Face fallback failed: ${hfError.message}`);
+        // 3. Throw to trigger the final hardcoded Template Fallback
+        throw new Error("ALL_AI_MODELS_FAILED");
+    }
+};
 
 // ─── Image Prompt Engineer ───────────────────────────────────────────────────
 // Transforms raw slide content into a rich, composition-aware visual prompt
@@ -56,25 +125,11 @@ const generateImagePrompt = async (title, content, slideNumber, totalSlides) => 
         return fallbackPrompts[Math.min(slideNumber - 1, fallbackPrompts.length - 1)];
     }
 
-    const MAX_RETRIES = 2;
-    for (let attempt = 1; attempt <= MAX_RETRIES + 1; attempt++) {
-        try {
-            const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-            const response = await ai.models.generateContent({
-                model: 'gemini-2.0-flash',
-                contents: userInput,
-                config: { systemInstruction: IMAGE_PROMPT_SYSTEM }
-            });
-            return response.text.trim();
-        } catch (error) {
-            console.error(`Image prompt generation error on attempt ${attempt}:`, error.message);
-            if (attempt <= MAX_RETRIES) {
-                await new Promise(res => setTimeout(res, attempt * 1000));
-            } else {
-                console.warn('Image prompt generation failed — using fallback prompt.');
-                return fallbackPrompts[Math.min(slideNumber - 1, fallbackPrompts.length - 1)];
-            }
-        }
+    try {
+        return await executeWithFallback(userInput, IMAGE_PROMPT_SYSTEM, false);
+    } catch (error) {
+        console.error('All AI prompts failed — using template fallback image prompt.', error.message);
+        return fallbackPrompts[Math.min(slideNumber - 1, fallbackPrompts.length - 1)];
     }
 };
 
@@ -93,11 +148,7 @@ const generateCarouselScript = async (prompt) => {
         ];
     }
 
-    const MAX_RETRIES = 2;
-    for (let attempt = 1; attempt <= MAX_RETRIES + 1; attempt++) {
-        try {
-            const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-            const systemPrompt = `You are an elite, top-tier social media strategist and copywriter. 
+    const systemPrompt = `You are an elite, top-tier social media strategist and copywriter. 
 Your goal is to generate a highly engaging, viral 6-slide Instagram carousel based on the user's topic.
 The content must be extremely valuable, actionable, and free from overused cliches or generic advice.
 Use powerful copywriting frameworks (like PAS - Problem, Agitation, Solution) to keep the reader hooked.
@@ -111,39 +162,23 @@ Slide 6: Call to Action (type: cta) - Tell them exactly what to do next (save, s
 
 Output MUST be purely a JSON array of objects with keys: slide (number), title (string), content (string), type (string). Do not wrap in markdown blocks.`;
 
-            const response = await ai.models.generateContent({
-                model: 'gemini-2.0-flash',
-                contents: prompt,
-                config: {
-                    systemInstruction: systemPrompt,
-                    responseMimeType: "application/json"
-                }
-            });
-            
-            let rawText = response.text;
-            return JSON.parse(rawText);
-        } catch (error) {
-            console.error(`Gemini API Error on attempt ${attempt}:`, error.message);
-            if (attempt <= MAX_RETRIES) {
-                console.log(`Retrying in ${attempt * 1000}ms...`);
-                await new Promise(res => setTimeout(res, attempt * 1000));
-            } else {
-                console.error("All retries failed. Falling back to high-quality mock data to prevent app crash.");
-                
-                // If the user's prompt is too long, truncate it for the title
-                const shortTopic = prompt.length > 25 ? prompt.substring(0, 25) + '...' : prompt;
-                const TitleCase = (str) => str.charAt(0).toUpperCase() + str.slice(1);
-                
-                return [
-                    { slide: 1, title: `The Truth About ${TitleCase(shortTopic)}`, content: `Most people misunderstand this completely. Let's break down why it matters to you.`, type: "hook" },
-                    { slide: 2, title: `The Common Trap`, content: `We often expect easy solutions. But the reality of ${shortTopic} requires a different approach.`, type: "explanation" },
-                    { slide: 3, title: `Why We Get It Wrong`, content: `Early signs are invisible. The real effects build up over time when we aren't looking.`, type: "explanation" },
-                    { slide: 4, title: `How To Change It`, content: `Start with a single, small adjustment. Focus on consistency rather than perfection.`, type: "explanation" },
-                    { slide: 5, title: `The Multiplier Effect`, content: `Once you align your habits, everything accelerates. Patience is your biggest asset here.`, type: "insight" },
-                    { slide: 6, title: `Start Today`, content: `Pick one strategy. Commit to it now. Save this post to remind yourself.`, type: "cta" }
-                ];
-            }
-        }
+    try {
+        return await executeWithFallback(prompt, systemPrompt, true);
+    } catch (error) {
+        console.error("All AI retries failed. Falling back to high-quality mock data template.");
+        
+        // If the user's prompt is too long, truncate it for the title
+        const shortTopic = prompt.length > 25 ? prompt.substring(0, 25) + '...' : prompt;
+        const TitleCase = (str) => str.charAt(0).toUpperCase() + str.slice(1);
+        
+        return [
+            { slide: 1, title: `The Truth About ${TitleCase(shortTopic)}`, content: `Most people misunderstand this completely. Let's break down why it matters to you.`, type: "hook" },
+            { slide: 2, title: `The Common Trap`, content: `We often expect easy solutions. But the reality of ${shortTopic} requires a different approach.`, type: "explanation" },
+            { slide: 3, title: `Why We Get It Wrong`, content: `Early signs are invisible. The real effects build up over time when we aren't looking.`, type: "explanation" },
+            { slide: 4, title: `How To Change It`, content: `Start with a single, small adjustment. Focus on consistency rather than perfection.`, type: "explanation" },
+            { slide: 5, title: `The Multiplier Effect`, content: `Once you align your habits, everything accelerates. Patience is your biggest asset here.`, type: "insight" },
+            { slide: 6, title: `Start Today`, content: `Pick one strategy. Commit to it now. Save this post to remind yourself.`, type: "cta" }
+        ];
     }
 };
 
@@ -170,28 +205,15 @@ const regenerateSingleSlide = async (topic, slideIndex, slideType) => {
         return { slide: slideIndex + 1, title: fallback.title, content: fallback.content, type: slideType };
     }
 
-    const MAX_RETRIES = 2;
-    for (let attempt = 1; attempt <= MAX_RETRIES + 1; attempt++) {
-        try {
-            const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-            const response = await ai.models.generateContent({
-                model: 'gemini-2.0-flash',
-                contents: `Topic: "${topic}". Regenerate one slide. Type: ${slideType}. ${instruction}`,
-                config: {
-                    systemInstruction: `You are an elite social media strategist. Output ONLY a raw JSON object (no markdown, no array) with keys: title (string), content (string), type (string).`,
-                    responseMimeType: 'application/json',
-                },
-            });
-            const parsed = JSON.parse(response.text);
-            return { slide: slideIndex + 1, title: parsed.title, content: parsed.content, type: slideType };
-        } catch (error) {
-            console.error(`regenerateSingleSlide attempt ${attempt} failed:`, error.message);
-            if (attempt <= MAX_RETRIES) {
-                await new Promise(res => setTimeout(res, attempt * 1000));
-            } else {
-                return { slide: slideIndex + 1, title: fallback.title, content: fallback.content, type: slideType };
-            }
-        }
+    try {
+        const systemInstruction = `You are an elite social media strategist. Output ONLY a raw JSON object (no markdown, no array) with keys: title (string), content (string), type (string).`;
+        const prompt = `Topic: "${topic}". Regenerate one slide. Type: ${slideType}. ${instruction}`;
+        
+        const parsed = await executeWithFallback(prompt, systemInstruction, true);
+        return { slide: slideIndex + 1, title: parsed.title, content: parsed.content, type: slideType };
+    } catch (error) {
+        console.error(`regenerateSingleSlide failed on all AI fallbacks:`, error.message);
+        return { slide: slideIndex + 1, title: fallback.title, content: fallback.content, type: slideType };
     }
 };
 

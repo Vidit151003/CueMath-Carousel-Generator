@@ -3,11 +3,9 @@ const { HfInference } = require('@huggingface/inference');
 const generateImageBackground = async (prompt) => {
     // Return a random gradient or placeholder if no API key
     if (!process.env.HUGGINGFACE_API_KEY) {
-        console.warn("No HUGGINGFACE_API_KEY found, returning mocked image.");
-        // A placeholder image
+        console.warn("No HUGGINGFACE_API_KEY found, using Pollinations fallback.");
         const uniqueString = Math.random().toString(36).substring(7);
-        const seed = prompt.split(' ').slice(0, 2).join('-') + '-' + uniqueString;
-        return `https://picsum.photos/seed/${encodeURIComponent(seed)}/1080/1080?blur=4`;
+        return `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1080&height=1080&nologo=true&seed=${uniqueString}`;
     }
 
     const MAX_RETRIES = 2;
@@ -33,10 +31,9 @@ const generateImageBackground = async (prompt) => {
                 console.log(`Retrying HuggingFace in ${attempt * 1000}ms...`);
                 await new Promise(res => setTimeout(res, attempt * 1000));
             } else {
-                console.error("All retries failed for HuggingFace. Falling back to Picsum to prevent broken images.");
+                console.error("All retries failed for HuggingFace. Falling back to Pollinations AI to generate the cartoon.");
                 const uniqueString = Math.random().toString(36).substring(7);
-                const seed = prompt.split(' ').slice(0, 2).join('-') + '-' + uniqueString;
-                return `https://picsum.photos/seed/${encodeURIComponent(seed)}/1080/1080?blur=4`;
+                return `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1080&height=1080&nologo=true&seed=${uniqueString}`;
             }
         }
     }

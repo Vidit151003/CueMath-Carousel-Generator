@@ -1,6 +1,9 @@
 import React, { useRef, useState } from 'react';
 import type { Slide, SlideStyle, FormatType } from '../types';
 import SlideCard from './SlideCard';
+import html2canvas from 'html2canvas';
+import JSZip from 'jszip';
+import { saveAs } from 'file-saver';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -24,6 +27,7 @@ const PreviewView: React.FC<PreviewViewProps> = ({
 }) => {
   const [current, setCurrent] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const slideRef = useRef<HTMLDivElement>(null);
 
   const navigate = (dir: 'prev' | 'next') => {
@@ -39,17 +43,64 @@ const PreviewView: React.FC<PreviewViewProps> = ({
     });
   };
 
-  const handleDownload = () => {
-    // Use html2canvas or just show a toast in this implementation
-    const msg = document.createElement('div');
-    msg.textContent = '📥 Download feature requires canvas export — open DevTools to inspect slides.';
-    msg.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#7c3aed;color:white;padding:12px 20px;border-radius:12px;z-index:9999;font-size:13px;';
-    document.body.appendChild(msg);
-    setTimeout(() => document.body.removeChild(msg), 3500);
+  const handleDownload = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+
+    try {
+      const zip = new JSZip();
+      
+      for (let i = 0; i < slides.length; i++) {
+        const element = document.getElementById(`export-slide-${i}`);
+        if (!element) continue;
+        
+        // Ensure any lazy loading or animations are complete
+        await new Promise(r => setTimeout(r, 100));
+
+        const canvas = await html2canvas(element, {
+          scale: 1, // 1080px is already high-res enough
+          useCORS: true,
+          allowTaint: true,
+          backgroundColor: '#000000',
+        });
+        
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+        if (blob) {
+          zip.file(`slide-${i + 1}.jpg`, blob);
+        }
+      }
+      
+      const content = await zip.generateAsync({ type: 'blob' });
+      saveAs(content, 'cuemath-carousel.zip');
+    } catch (error) {
+      console.error('Export failed:', error);
+      alert('Failed to export slides. Please try again.');
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   return (
     <main className="min-h-screen pt-20 pb-12 flex flex-col items-center relative z-10">
+      {/* Hidden container for full-res export */}
+      <div className="fixed top-[-9999px] left-[-9999px] z-[-1] pointer-events-none">
+        <div id="export-container" className="flex gap-4">
+          {slides.map((slide, i) => (
+            <div
+              key={`export-${i}`}
+              id={`export-slide-${i}`}
+              style={{
+                width: '1080px',
+                height: format === 'story' ? '1920px' : '1080px',
+              }}
+              className="relative bg-black"
+            >
+              <SlideCard slide={slide} style={style} format={format} index={i} />
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* Background orbs */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
         <div className="absolute -top-40 left-1/4 w-80 h-80 bg-violet-600/15 rounded-full blur-[100px]" />
@@ -86,10 +137,15 @@ const PreviewView: React.FC<PreviewViewProps> = ({
           <button
             id="download-btn"
             onClick={handleDownload}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xl bg-gradient-to-r from-violet-600 to-violet-500 text-white font-medium hover:from-violet-500 hover:to-violet-400 transition-all glow-sm"
+            disabled={isExporting}
+            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xl bg-gradient-to-r from-violet-600 to-violet-500 text-white font-medium hover:from-violet-500 hover:to-violet-400 transition-all glow-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <Download className="w-3.5 h-3.5" />
-            Export
+            {isExporting ? (
+              <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            {isExporting ? 'Exporting...' : 'Export'}
           </button>
         </div>
       </div>
